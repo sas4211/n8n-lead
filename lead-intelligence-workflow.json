@@ -1,0 +1,132 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead",
+        "options": {}
+      },
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://api.clearbit.com/v2/companies/find",
+        "options": {
+          "queryParams": {
+            "domain": "={{$json[\"email\"].split(\"@\")[1]}}"
+          },
+          "headers": {
+            "Authorization": "Bearer={{$parameter[\"clearbitApiKey\"]}}"
+          }
+        }
+      },
+      "name": "Enrichment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [500, 300]
+    },
+    {
+      "parameters": {
+        "model": "gemini-pro",
+        "systemPrompt": "You are an AI lead qualification engine. Evaluate the lead based on Commercial Intent, Pain Point Magnitude, and ICP Alignment. Return ONLY a strict raw JSON object with keys: lead_score (integer 1-10), intent_summary, commercial_viability (High/Medium/Low), and reasoning_log. Do NOT wrap the JSON in markdown code blocks (e.g. do NOT use ```json or ```). Do NOT include any introductory or concluding text.",
+        "temperature": 0.2,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Lead data: {{ $json }}\nEnrichment data: {{ $node[\"Enrichment\"].json }}"
+          }
+        ]
+      },
+      "name": "AI Agent",
+      "type": "n8n-nodes-base.googleGemini",
+      "typeVersion": 1,
+      "position": [750, 300]
+    },
+    {
+      "parameters": {
+        "resource": "record",
+        "operation": "upsert",
+        "table": "Lead_Intelligence",
+        "upsertFields": ["lead_id"],
+        "fields": {
+          "lead_id": "={{$json[\"lead_id\"]}}",
+          "name": "={{$json[\"name\"]}}",
+          "email": "={{$json[\"email\"]}}",
+          "company": "={{$node[\"Enrichment\"].json[\"name\"]}}",
+          "lead_score": "={{$json[\"lead_score\"]}}",
+          "intent_summary": "={{$json[\"intent_summary\"]}}",
+          "commercial_viability": "={{$json[\"commercial_viability\"]}}",
+          "reasoning_log": "={{$json[\"reasoning_log\"]}}"
+        },
+        "options": {}
+      },
+      "name": "Airtable Upsert",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 1,
+      "position": [1000, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json[\"lead_score\"]}}",
+              "operation": "greaterOrEqual",
+              "value2": 8
+            }
+          ]
+        },
+        "output": "firstTrue"
+      },
+      "name": "Score Filter",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1250, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://hooks.slack.com/services/your/slack/webhook",
+        "options": {
+          "json": {
+            "text": "New high‑value lead (score >= 8):\nName: {{ $json[\"name\"] }}\nEmail: {{ $json[\"email\"] }}\nScore: {{ $json[\"lead_score\"] }}"
+          }
+        }
+      },
+      "name": "Slack Notification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [1500, 200]
+    },
+    {
+      "parameters": {
+        "url": "https://api.whatsapp.com/send",
+        "options": {
+          "json": {
+            "phone": "{{ $parameter[\"whatsappNumber\"] }}",
+            "body": "High‑score lead: {{ $json[\"name\"] }} ({{ $json[\"lead_score\"] }})"
+          }
+        }
+      },
+      "name": "WhatsApp Notification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [1500, 400]
+    }
+  ],
+  "connections": {
+    "Webhook": {"main": [[{"node": "Enrichment", "type": "main", "index": 0}]]},
+    "Enrichment": {"main": [[{"node": "AI Agent", "type": "main", "index": 0}]]},
+    "AI Agent": {"main": [[{"node": "Airtable Upsert", "type": "main", "index": 0}, {"node": "Score Filter", "type": "main", "index": 0}]]},
+    "Score Filter": {"main": [[{"node": "Slack Notification", "type": "main", "index": 0}]], "else": [[]]},
+    "Slack Notification": {"main": [[{"node": "WhatsApp Notification", "type": "main", "index": 0}]]}
+  },
+  "active": false,
+  "settings": {},
+  "id": "lead-intelligence-workflow",
+  "name": "Lead Intelligence Workflow",
+  "pinData": {},
+  "tags": []
+}
